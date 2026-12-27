@@ -1,0 +1,681 @@
+/*
+ This file is part of barcode, a package for the Strada Language.
+ Copyright (c) 2026 Michael J. Flickinger
+
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, version 2.
+
+ This program is distributed in the hope that it will be useful, but
+ WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with this program. If not, see <http://www.gnu.org/licenses/>.
+*/
+
+=head1 NAME
+
+Barcode - QR codes and linear barcodes as SVG, PNG, text and in PDF files
+
+=head1 SYNOPSIS
+
+    use Barcode;
+
+    my $qr = Barcode::qrcode("https://example.org/", level => "Q");
+    core::spew("link.svg", $qr->svg());
+    core::spew("link.png", $qr->png(scale => 8));
+    print($qr->text());                               # in a terminal
+
+    core::spew("part.svg", Barcode::code128("AB-1234567890")->svg(height => 40));
+    say(Barcode::ean13("400638133393")->data());      # 4006381333931: with the check digit
+
+    use PDF;
+    my $pdf = PDF->new({});
+    my $page = $pdf->page();
+    $qr->pdf($page, 50, 50, width => 100);            # points
+    $pdf->save("label.pdf");
+
+=head1 DESCRIPTION
+
+Each function makes a barcode object from a text; its methods draw it. Mistakes
+throw C<"Barcode: ...">.
+
+=head2 Making
+
+=over 4
+
+=item Barcode::qrcode(TEXT, OPTIONS)
+
+A QR code (ISO/IEC 18004, model 2, versions 1 to 40). Digits, alphanumeric
+parts and other bytes are mixed so that the code gets as small as possible.
+A text with characters above ASCII is encoded as UTF-8, a byte string as it is.
+Options: C<level>, how much of the code may be damaged: C<"L"> 7%, C<"M"> 15%
+(default), C<"Q"> 25%, C<"H"> 30%; C<version>: at least this one (default the
+smallest that fits); C<mask>: 0 to 7 (default the best); C<eci =E<gt> 1> says in the
+code that the text is UTF-8 (most readers find out by themselves, and some old
+ones cannot read a code that says it).
+
+=item Barcode::code128(TEXT, OPTIONS)
+
+Code 128, ASCII characters 0 to 127; the code sets A, B and C are chosen for the
+shortest result. C<gs1 =E<gt> 1> makes a GS1-128: the text is written with the
+application identifiers in parentheses, C<"(01)04012345678901(10)ABC123">. The
+check digit in (00), (01) and (02) is verified.
+
+=item Barcode::code39(TEXT, OPTIONS)
+
+Digits, capital letters, space and C<- . $ / + %>. C<check =E<gt> 1> adds the
+modulo 43 check character.
+
+=item Barcode::ean13(DIGITS), Barcode::upca(DIGITS)
+
+12 or 13, 11 or 12 digits. The last one of the longer form is the check digit,
+which must be right; the shorter form gets it.
+
+=back
+
+=head2 Looking
+
+C<kind()>: C<"qr">, C<"code128">, C<"code39">, C<"ean13">, C<"upca">. C<data()>:
+the text with its check digit. C<columns()> and C<rows()>: the size in modules
+without the margin (C<rows> is 1 for linear codes). C<module(X, Y)>: 1 dark, 0
+light. A QR code also has C<version()>, C<level()> and C<mask()>.
+
+=head2 Drawing
+
+The margin (quiet zone) belongs to the code: without it scanners fail. It is 4
+modules for QR codes and 7 to 11 for the others; C<margin> sets another.
+
+Options of all: C<margin>; of all but C<text>: C<color> (C<"#000000">),
+C<background> (C<"#ffffff">; C<"none"> for a transparent one), C<height> of a linear
+code in modules (default 50, EAN and UPC 69, which are their proportions).
+
+=over 4
+
+=item svg(OPTIONS)
+
+C<scale>: the width of a module in pixels (default 4, linear codes 2). C<label>:
+0 leaves out the text below a linear code. C<title>: for screen readers, default
+the text itself.
+
+=item png(OPTIONS)
+
+C<scale> as above (a whole number). Linear codes have no text below in a PNG.
+
+=item text(OPTIONS)
+
+Lines of block characters, two rows of modules in one line for a QR code. Made
+for dark characters on a light ground; C<invert =E<gt> 1> is for a dark terminal.
+C<height> is the number of lines of a linear code (default 5).
+
+=item pdf(PAGE, X, Y, OPTIONS)
+
+Draws on a page of the L<PDF> module, X, Y the upper left corner with the margin,
+in points. C<width>: of the whole code with margin (default: 1 point for each
+module). C<label> as above.
+
+=back
+
+=head1 LIMITS
+
+No kanji mode (Japanese goes in as UTF-8 bytes, a little longer), no Micro QR,
+no codes split over several symbols. Code 128 has no characters above ASCII, no
+FNC2 to FNC4. EAN-13 without the 2 and 5 digit supplements. Text only is checked,
+not whether a number was assigned to you. Nothing is read, only written.
+
+=cut
+
+package Barcode;
+version "1.0.0";
+
+use Barcode::QR;
+
+const str BC_128 = "212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112";
+const str BC_39_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%*";
+const str BC_39 = "000110100 100100001 001100001 101100000 000110001 100110000 001110000 000100101 100100100 001100100 100001001 001001001 101001000 000011001 100011000 001011000 000001101 100001100 001001100 000011100 100000011 001000011 101000010 000010011 100010010 001010010 000000111 100000110 001000110 000010110 110000001 011000001 111000000 010010001 110010000 011010000 010000101 110000100 011000100 010101000 010100010 010001010 000101010 010010100";
+const str BC_EAN_L = "3211 2221 2122 1411 1132 1231 1114 1312 1213 3112";
+const str BC_EAN_SETS = "LLLLLL LLGLGG LLGGLG LLGGGL LGLLGG LGGLLG LGGGLL LGLGLG LGLGGL LGGLGL";
+
+private func fail(str $msg) void { throw "Barcode: " . $msg; }
+
+private func check_options(str $what, scalar $o, str $known) void {
+    foreach my str $k (keys(%{$o})) {
+        if (index(" " . $known . " ", " " . $k . " ") < 0) { fail($what . ": no option '" . $k . "'"); }
+    }
+}
+
+private func plain(str $what, scalar $t) str {
+    if (!defined($t) || ref($t) ne "") { fail($what . " needs a text"); }
+    my str $s = "" . $t;
+    if ($s eq "") { fail("there is nothing to encode"); }
+    return $s;
+}
+
+private func whole(str $what, scalar $v, int $min, int $max) int {
+    if (!defined($v) || ref($v) ne "" || ("" . $v) !~ /\A\d{1,9}\z/ || $v < $min || $v > $max) { fail($what . " must be a whole number from " . $min . " to " . $max); }
+    return int($v);
+}
+
+private func positive(str $what, scalar $v) num {
+    if (!defined($v) || ref($v) ne "" || ("" . $v) !~ /\A(\d+\.?\d*|\.\d+)\z/ || $v <= 0 || $v > 1000000) { fail($what . " must be a number above 0"); }
+    return 0.0 + $v;
+}
+
+# ---------------------------------------------------------------- making
+
+func qrcode(scalar $text, hash %opt) scalar {
+    check_options("qrcode", \%opt, "level version mask eci");
+    my str $t = plain("qrcode", $text);
+    my scalar $q = Barcode::QR::encode($t, \%opt);
+    return bless({ "kind" => "qr", "data" => $t, "cols" => $q->{"size"}, "rows" => $q->{"size"}, "m" => $q->{"modules"},
+        "version" => $q->{"version"}, "level" => $q->{"level"}, "mask" => $q->{"mask"}, "left" => 4, "right" => 4 }, "Barcode");
+}
+
+# Bars from widths, dark first: "212222" is 2 dark, 1 light, ...
+private func linear(str $kind, str $data, str $widths, int $left, int $right, scalar $label) scalar {
+    my array @m = ();
+    my int $dark = 1;
+    foreach my int $w (split("", $widths)) {
+        for (my int $i = 0; $i < $w; $i++) { push(@m, $dark); }
+        $dark = 1 - $dark;
+    }
+    return bless({ "kind" => $kind, "data" => $data, "cols" => scalar(@m), "rows" => 1, "m" => \@m, "left" => $left, "right" => $right, "label" => $label }, "Barcode");
+}
+
+private func check_digit(str $digits) int {
+    my int $sum = 0;
+    my int $w = 3;
+    for (my int $i = length($digits) - 1; $i >= 0; $i--) {
+        $sum += $w * int(substr($digits, $i, 1));
+        $w = 4 - $w;
+    }
+    return (10 - $sum % 10) % 10;
+}
+
+private func with_check(str $what, scalar $v, int $len) str {
+    my str $d = plain($what, $v);
+    if ($d !~ /\A[0-9]+\z/ || (length($d) != $len && length($d) != $len - 1)) { fail($what . " needs " . ($len - 1) . " or " . $len . " digits"); }
+    my int $c = check_digit(substr($d, 0, $len - 1));
+    if (length($d) == $len && int(substr($d, $len - 1, 1)) != $c) { fail($what . ": the check digit of " . $d . " should be " . $c); }
+    return substr($d, 0, $len - 1) . $c;
+}
+
+private func ean_bars(str $d) str {
+    my array @l = split(" ", BC_EAN_L);
+    my str $sets = split(" ", BC_EAN_SETS)->[int(substr($d, 0, 1))];
+    my str $w = "111";
+    for (my int $i = 1; $i <= 12; $i++) {
+        my str $p = $l[int(substr($d, $i, 1))];
+        if ($i <= 6 && substr($sets, $i - 1, 1) eq "G") { $p = "" . reverse($p); }
+        if ($i == 7) { $w .= "11111"; }
+        $w .= $p;
+    }
+    return $w . "111";
+}
+
+func ean13(scalar $digits) scalar {
+    my str $d = with_check("ean13", $digits, 13);
+    return linear("ean13", $d, ean_bars($d), 11, 7, [[-9, 7, substr($d, 0, 1)], [3, 42, substr($d, 1, 6)], [50, 42, substr($d, 7, 6)]]);
+}
+
+func upca(scalar $digits) scalar {
+    my str $d = with_check("upca", $digits, 12);
+    return linear("upca", $d, ean_bars("0" . $d), 9, 9, [[-8, 6, substr($d, 0, 1)], [10, 35, substr($d, 1, 5)], [50, 35, substr($d, 6, 5)], [97, 6, substr($d, 11, 1)]]);
+}
+
+func code39(scalar $text, hash %opt) scalar {
+    check_options("code39", \%opt, "check");
+    my str $t = plain("code39", $text);
+    if ($t !~ /\A[0-9A-Z. \$\/+%-]+\z/) { fail("code39 has only digits, capital letters, space and - . \$ / + %"); }
+    if (length($t) > 200) { fail("code39: the text is too long"); }
+    if ($opt{"check"}) {
+        my int $sum = 0;
+        for (my int $i = 0; $i < length($t); $i++) { $sum += index(BC_39_CHARS, substr($t, $i, 1)); }
+        $t .= substr(BC_39_CHARS, $sum % 43, 1);
+    }
+    my array @p = split(" ", BC_39);
+    my str $w = "";
+    foreach my str $c (split("", "*" . $t . "*")) {
+        if ($w ne "") { $w .= "1"; }
+        my str $x = $p[index(BC_39_CHARS, $c)];
+        $x =~ tr/01/13/;
+        $w .= $x;
+    }
+    my int $len = length($t) * 16 + 31;
+    return linear("code39", $t, $w, 10, 10, [[0, $len, $t]]);
+}
+
+# How many digits follow an application identifier whose length is fixed
+# (GS1 General Specifications, "predefined length"), or -1
+private func gs1_fixed(str $ai) int {
+    my str $p = substr($ai, 0, 2);
+    if ($p eq "00") { return 18; }
+    if ($p eq "01" || $p eq "02" || $p eq "03") { return 14; }
+    if ($p eq "04") { return 16; }
+    if ($p =~ /\A1[1-9]\z/ || $p =~ /\A3[1-6]\z/) { return 6; }
+    if ($p eq "20") { return 2; }
+    if ($p eq "41") { return 13; }
+    return -1;
+}
+
+# The characters of a GS1 text, -1 for FNC1
+private func gs1_chars(str $t) array {
+    my array @out = (-1);
+    my int $sep = 0;
+    my str $rest = $t;
+    while ($rest ne "") {
+        if ($rest !~ /\A\(([0-9]{2,4})\)([^()]+)(.*)\z/s) { fail("code128: write GS1 data as (01)04012345678901(10)ABC, not '" . $rest . "'"); }
+        my str $ai = "" . $1;
+        my str $v = "" . $2;
+        $rest = "" . $3;
+        my int $want = gs1_fixed($ai);
+        if ($want >= 0) {
+            if ($v !~ /\A[0-9]+\z/ || length($v) != $want) { fail("code128: (" . $ai . ") needs " . $want . " digits"); }
+            if ($ai eq "00" || $ai eq "01" || $ai eq "02") {
+                my int $c = check_digit(substr($v, 0, $want - 1));
+                if (int(substr($v, $want - 1, 1)) != $c) { fail("code128: the check digit of (" . $ai . ")" . $v . " should be " . $c); }
+            }
+        } elsif (length($v) > 90) { fail("code128: (" . $ai . ") is too long"); }
+        if ($sep == 1) { push(@out, -1); }
+        my array @bytes = core::unpack("C*", $ai . $v);
+        push(@out, @bytes);
+        $sep = $want >= 0 ? 0 : 1;
+    }
+    return @out;
+}
+
+private func in_set(int $c, int $set) int {
+    if ($c < 0) { return 1; }
+    return $set == 0 ? ($c < 96 ? 1 : 0) : ($c >= 32 ? 1 : 0);
+}
+
+private func value_128(int $c, int $set) int {
+    if ($c < 0) { return 102; }
+    if ($set == 0) { return $c < 32 ? $c + 64 : $c - 32; }
+    return $c - 32;
+}
+
+# The fewest symbols, worked out from the end: what a set (0 A, 1 B, 2 C)
+# costs from each position on, and what to do there
+private func symbols_128(scalar $c) array {
+    my int $n = scalar(@{$c});
+    my int $far = 1000000;
+    my array @cost = ();
+    my array @act = ();                  # 0 a character, 1 shift, 2 to 4: change to set 0 to 2
+    for (my int $k = 0; $k < 3; $k++) { $cost[$n * 3 + $k] = 0; }
+    for (my int $i = $n - 1; $i >= 0; $i--) {
+        my int $ch = $c->[$i];
+        my array @best = ($far, $far, $far);
+        my array @do = (0, 0, 0);
+        for (my int $k = 0; $k < 2; $k++) {
+            if (in_set($ch, $k)) { $best[$k] = 1 + $cost[($i + 1) * 3 + $k]; }
+            elsif (in_set($ch, 1 - $k)) { $best[$k] = 2 + $cost[($i + 1) * 3 + $k]; $do[$k] = 1; }
+        }
+        if ($ch < 0) { $best[2] = 1 + $cost[($i + 1) * 3 + 2]; }
+        elsif ($i + 1 < $n && $ch >= 48 && $ch <= 57 && $c->[$i + 1] >= 48 && $c->[$i + 1] <= 57) { $best[2] = 1 + $cost[($i + 2) * 3 + 2]; }
+        my array @first = @best;
+        for (my int $k = 0; $k < 3; $k++) {
+            foreach my int $j (1, 0, 2) {        # B rather than A when both do
+                if ($first[$j] + 1 < $best[$k]) { $best[$k] = $first[$j] + 1; $do[$k] = 2 + $j; }
+            }
+        }
+        for (my int $k = 0; $k < 3; $k++) { $cost[$i * 3 + $k] = $best[$k]; $act[$i * 3 + $k] = $do[$k]; }
+    }
+    my int $set = 1;                     # B first when it makes no difference
+    if ($cost[2] < $cost[$set]) { $set = 2; }
+    if ($cost[0] < $cost[$set]) { $set = 0; }
+    my array @out = (103 + $set);
+    my int $i = 0;
+    while ($i < $n) {
+        my int $a = $act[$i * 3 + $set];
+        my int $ch = $c->[$i];
+        if ($a >= 2) {
+            $set = $a - 2;
+            push(@out, $set == 2 ? 99 : ($set == 1 ? 100 : 101));
+            next;
+        }
+        if ($a == 1) { push(@out, 98, value_128($ch, 1 - $set)); $i++; next; }
+        if ($set == 2 && $ch >= 0) { push(@out, ($ch - 48) * 10 + $c->[$i + 1] - 48); $i += 2; next; }
+        push(@out, value_128($ch, $set));
+        $i++;
+    }
+    return @out;
+}
+
+func code128(scalar $text, hash %opt) scalar {
+    check_options("code128", \%opt, "gs1");
+    my str $t = plain("code128", $text);
+    if (core::byte_length($t) > 500) { fail("code128: the text is too long"); }
+    my array @c = ();
+    if ($opt{"gs1"}) { @c = gs1_chars($t); }
+    else { @c = core::unpack("C*", $t); }
+    foreach my int $x (@c) { if ($x > 127) { fail("code128 has only ASCII characters"); } }
+    my array @s = symbols_128(\@c);
+    my int $sum = $s[0];
+    for (my int $i = 1; $i < scalar(@s); $i++) { $sum += $i * $s[$i]; }
+    push(@s, $sum % 103, 106);
+    my array @p = split(" ", BC_128);
+    my str $w = "";
+    foreach my int $x (@s) { $w .= $p[$x]; }
+    my str $label = $t;
+    $label =~ s/[\x00-\x1f\x7f]/ /g;
+    return linear("code128", $t, $w, 10, 10, [[0, scalar(@s) * 11 + 2, $label]]);
+}
+
+# ---------------------------------------------------------------- looking
+
+func kind(scalar $self) str { return $self->{"kind"}; }
+func data(scalar $self) str { return $self->{"data"}; }
+func columns(scalar $self) int { return $self->{"cols"}; }
+func rows(scalar $self) int { return $self->{"rows"}; }
+func version(scalar $self) scalar { return $self->{"version"}; }
+func level(scalar $self) scalar { return $self->{"level"}; }
+func mask(scalar $self) scalar { return $self->{"mask"}; }
+
+func module(scalar $self, scalar $x, scalar $y = 0) int {
+    my int $c = whole("the column", $x, 0, $self->{"cols"} - 1);
+    my int $r = whole("the row", $y, 0, $self->{"rows"} - 1);
+    return $self->{"m"}->[$r * $self->{"cols"} + $c];
+}
+
+# ---------------------------------------------------------------- drawing
+
+private func margins(scalar $self, scalar $o) array {
+    if (defined($o->{"margin"})) {
+        my int $m = whole("margin", $o->{"margin"}, 0, 1000);
+        return ($m, $m, $self->{"kind"} eq "qr" ? $m : 0);
+    }
+    return ($self->{"left"}, $self->{"right"}, $self->{"kind"} eq "qr" ? 4 : 0);
+}
+
+private func rgb(str $what, scalar $c) str {
+    my str $s = lc("" . ($c // ""));
+    if ($s =~ /\A#([0-9a-f])([0-9a-f])([0-9a-f])\z/) { $s = "#" . $1 . $1 . $2 . $2 . $3 . $3; }
+    if ($s !~ /\A#[0-9a-f]{6}\z/) { fail($what . " must be a colour like #1a2b3c, not '" . $s . "'"); }
+    return $s;
+}
+
+private func colors(scalar $o) array {
+    my str $b = lc($o->{"background"} // "#ffffff");
+    return (rgb("color", $o->{"color"} // "#000000"), $b eq "none" ? "none" : rgb("background", $b));
+}
+
+# How high a linear code is, in modules
+private func bar_height(scalar $self, scalar $o) int {
+    if ($self->{"kind"} eq "qr") {
+        if (defined($o->{"height"})) { fail("a QR code has no height option: it is square"); }
+        return $self->{"rows"};
+    }
+    my int $std = ($self->{"kind"} eq "ean13" || $self->{"kind"} eq "upca") ? 69 : 50;
+    return whole("height", $o->{"height"} // $std, 1, 10000);
+}
+
+# The dark modules as few rectangles: [x, y, width, height]
+private func boxes(scalar $self) array {
+    my scalar $m = $self->{"m"};
+    my int $cols = $self->{"cols"};
+    my int $rows = $self->{"rows"};
+    my array @out = ();
+    my hash %open = ();                    # "x width" => the rectangle that ends in the row above
+    for (my int $y = 0; $y < $rows; $y++) {
+        my hash %now = ();
+        my int $x = 0;
+        while ($x < $cols) {
+            if ($m->[$y * $cols + $x] == 0) { $x++; next; }
+            my int $a = $x;
+            while ($x < $cols && $m->[$y * $cols + $x] == 1) { $x++; }
+            my str $k = $a . " " . ($x - $a);
+            my scalar $r = $open{$k};
+            if (defined($r)) { $r->[3] = $r->[3] + 1; }
+            else { $r = [$a, $y, $x - $a, 1]; push(@out, $r); }
+            $now{$k} = $r;
+        }
+        %open = %now;
+    }
+    return @out;
+}
+
+# Guard bars of EAN and UPC reach down between the digits
+private func is_guard(scalar $self, int $x) int {
+    my str $k = $self->{"kind"};
+    if ($k ne "ean13" && $k ne "upca") { return 0; }
+    if ($k eq "upca" && ($x < 10 || $x >= 85)) { return 1; }
+    return ($x < 3 || $x >= 92 || ($x >= 45 && $x < 50)) ? 1 : 0;
+}
+
+private func esc(str $s) str {
+    $s =~ s/&/&amp;/g;
+    $s =~ s/</&lt;/g;
+    $s =~ s/>/&gt;/g;
+    $s =~ s/"/&quot;/g;
+    $s =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f]/ /g;
+    return $s;
+}
+
+private func n(num $v) str {
+    my str $s = sprintf("%.3f", $v);
+    $s =~ s/\.?0+\z//;
+    return $s;
+}
+
+func svg(scalar $self, hash %opt) str {
+    my int $qr = $self->{"kind"} eq "qr" ? 1 : 0;
+    check_options("svg", \%opt, "scale margin color background title" . ($qr ? "" : " height label"));
+    my ($l, $r, $t) = margins($self, \%opt);
+    my ($fg, $bg) = colors(\%opt);
+    my num $scale = positive("scale", $opt{"scale"} // ($qr ? 4 : 2));
+    my int $h = bar_height($self, \%opt);
+    my int $label = (!$qr && ($opt{"label"} // 1)) ? 1 : 0;
+    my int $w = $self->{"cols"} + $l + $r;
+    my int $full = $h + 2 * $t + ($label ? 11 : 0);
+    my str $title = $opt{"title"} // $self->{"data"};
+    if (!utf8::valid($title)) { $title = ""; }
+    my str $s = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" . n($w * $scale) . "\" height=\"" . n($full * $scale)
+        . "\" viewBox=\"0 0 " . $w . " " . $full . "\" role=\"img\">\n<title>" . esc($title) . "</title>\n";
+    if ($bg ne "none") { $s .= "<path fill=\"" . $bg . "\" d=\"M0 0h" . $w . "v" . $full . "H0z\"/>\n"; }
+    $s .= "<path shape-rendering=\"crispEdges\" fill=\"" . $fg . "\" d=\"";
+    foreach my scalar $b (boxes($self)) {
+        my int $bh = $qr ? $b->[3] : $h + (($label && is_guard($self, $b->[0])) ? 5 : 0);
+        $s .= "M" . ($b->[0] + $l) . " " . ($b->[1] + $t) . "h" . $b->[2] . "v" . $bh . "h-" . $b->[2] . "z";
+    }
+    $s .= "\"/>\n";
+    if ($label) {
+        foreach my scalar $p (@{$self->{"label"}}) {
+            if ($p->[2] =~ /\A *\z/) { next; }
+            # 0.6 is about the width of a digit; a long text is pressed together
+            my num $need = length($p->[2]) * 6.0;
+            my int $small = ($p->[1] < 8) ? 1 : 0;
+            $s .= "<text fill=\"" . $fg . "\" font-family=\"monospace\" font-size=\"" . ($small ? 8 : 10) . "\" text-anchor=\"middle\" x=\"" . n($l + $p->[0] + $p->[1] / 2.0) . "\" y=\"" . ($h + 9) . "\""
+                . ($need > $p->[1] ? " textLength=\"" . $p->[1] . "\" lengthAdjust=\"spacingAndGlyphs\"" : "") . ">" . esc($p->[2]) . "</text>\n";
+        }
+    }
+    return $s . "</svg>\n";
+}
+
+func text(scalar $self, hash %opt) str {
+    my int $qr = $self->{"kind"} eq "qr" ? 1 : 0;
+    check_options("text", \%opt, "margin invert" . ($qr ? "" : " height"));
+    my ($l, $r, $t) = margins($self, \%opt);
+    my int $inv = $opt{"invert"} ? 1 : 0;
+    my array @sign = (" ", "\x{2584}", "\x{2580}", "\x{2588}");        # upper half 2, lower half 1
+    my int $cols = $self->{"cols"};
+    my int $rows = $self->{"rows"};
+    my scalar $m = $self->{"m"};
+    my int $w = $cols + $l + $r;
+    my str $out = "";
+    if (!$qr) {
+        my str $line = "";
+        for (my int $x = 0 - $l; $x < $cols + $r; $x++) {
+            my int $d = ($x >= 0 && $x < $cols) ? $m->[$x] : 0;
+            $line .= ($d ^ $inv) == 1 ? $sign[3] : " ";
+        }
+        my int $h = whole("height", $opt{"height"} // 5, 1, 1000);
+        for (my int $i = 0; $i < $h; $i++) { $out .= $line . "\n"; }
+        return $out;
+    }
+    my int $end = $rows + $t;
+    for (my int $y = 0 - $t; $y < $end; $y += 2) {
+        for (my int $x = 0 - $l; $x < $cols + $r; $x++) {
+            my int $v = 0;
+            for (my int $k = 0; $k < 2; $k++) {
+                my int $yy = $y + $k;
+                my int $d = ($x >= 0 && $x < $cols && $yy >= 0 && $yy < $rows) ? $m->[$yy * $cols + $x] : 0;
+                if ($yy < $end) { $d = $d ^ $inv; }
+                $v = $v * 2 + $d;
+            }
+            $out .= $sign[$v];
+        }
+        $out .= "\n";
+    }
+    return $out;
+}
+
+func pdf(scalar $self, scalar $page, scalar $x, scalar $y, hash %opt) void {
+    my int $qr = $self->{"kind"} eq "qr" ? 1 : 0;
+    check_options("pdf", \%opt, "width margin color background" . ($qr ? "" : " height label"));
+    if (ref($page) ne "PDF::Page") { fail("pdf needs a page of the PDF module"); }
+    my ($l, $r, $t) = margins($self, \%opt);
+    my ($fg, $bg) = colors(\%opt);
+    my int $h = bar_height($self, \%opt);
+    my int $label = (!$qr && ($opt{"label"} // 1)) ? 1 : 0;
+    my int $w = $self->{"cols"} + $l + $r;
+    my int $full = $h + 2 * $t + ($label ? 11 : 0);
+    my num $u = positive("width", $opt{"width"} // $w) / $w;
+    my num $px = 0.0 + $x;
+    my num $py = 0.0 + $y;
+    if ($bg ne "none") { $page->rect($px, $py, $w * $u, $full * $u, { "fill" => $bg }); }
+    foreach my scalar $b (boxes($self)) {
+        my int $bh = $qr ? $b->[3] : $h + (($label && is_guard($self, $b->[0])) ? 5 : 0);
+        $page->rect($px + ($b->[0] + $l) * $u, $py + ($b->[1] + $t) * $u, $b->[2] * $u, $bh * $u, { "fill" => $fg });
+    }
+    if ($label) {
+        foreach my scalar $p (@{$self->{"label"}}) {
+            my int $len = length($p->[2]);
+            if ($p->[2] =~ /\A *\z/) { next; }
+            my num $size = $p->[1] < 8 ? 8 : 10;
+            if ($size * 0.6 * $len > $p->[1]) { $size = $p->[1] / ($len * 0.6); }
+            $page->text($px + ($l + $p->[0] + $p->[1] / 2.0) * $u, $py + ($h + 9) * $u, $p->[2], { "font" => "Courier", "size" => $size * $u, "align" => "center", "color" => $fg });
+        }
+    }
+}
+
+# ---------------------------------------------------------------- PNG
+
+private func png_chunk(str $type, str $data) str {
+    my str $d = core::pack("a*a*", $type, $data);
+    return core::pack("Na*N", core::byte_length($data), $d, core::crc32($d));
+}
+
+# Bits for the fixed Huffman code of deflate; lists of bytes, low bit first
+private func put_bits(scalar $z, int $v, int $n) void {
+    $z->{"acc"} = $z->{"acc"} | ($v << $z->{"n"});
+    $z->{"n"} = $z->{"n"} + $n;
+    while ($z->{"n"} >= 8) {
+        push(@{$z->{"out"}}, $z->{"acc"} & 255);
+        $z->{"acc"} = $z->{"acc"} >> 8;
+        $z->{"n"} = $z->{"n"} - 8;
+    }
+}
+
+private func turn(int $v, int $n) int {
+    my int $r = 0;
+    for (my int $i = 0; $i < $n; $i++) { $r = ($r << 1) | (($v >> $i) & 1); }
+    return $r;
+}
+
+private func literal(scalar $z, int $c) void {
+    if ($c < 144) { put_bits($z, turn(48 + $c, 8), 8); }
+    elsif ($c < 256) { put_bits($z, turn(400 + $c - 144, 9), 9); }
+    elsif ($c < 280) { put_bits($z, turn($c - 256, 7), 7); }
+    else { put_bits($z, turn(192 + $c - 280, 8), 8); }
+}
+
+# $len bytes again from $dist bytes before; in steps deflate has without
+# extra bits for the length (258, 10 to 3)
+private func repeat_bytes(scalar $z, int $len, int $dist) void {
+    my int $code = 0;
+    my int $base = 1;
+    my int $extra = 0;
+    while (1) {
+        my int $span = 1 << $extra;
+        if ($dist < $base + $span) { last; }
+        $base += $span;
+        $code++;
+        if ($code >= 4 && $code % 2 == 0) { $extra++; }
+    }
+    while ($len > 0) {
+        my int $k = 258;
+        if ($len < 258) { $k = $len > 12 ? 10 : ($len > 10 ? $len - 3 : $len); }
+        elsif ($len - 258 > 0 && $len - 258 < 3) { $k = 10; }
+        literal($z, $k == 258 ? 285 : 254 + $k);
+        put_bits($z, turn($code, 5), 5);
+        if ($extra > 0) { put_bits($z, $dist - $base, $extra); }
+        $len -= $k;
+    }
+}
+
+func png(scalar $self, hash %opt) str {
+    my int $qr = $self->{"kind"} eq "qr" ? 1 : 0;
+    check_options("png", \%opt, "scale margin color background" . ($qr ? "" : " height"));
+    my ($l, $r, $t) = margins($self, \%opt);
+    my ($fg, $bg) = colors(\%opt);
+    my int $scale = whole("scale", $opt{"scale"} // ($qr ? 4 : 2), 1, 1000);
+    my int $h = bar_height($self, \%opt);
+    my int $cols = $self->{"cols"};
+    my int $w = ($cols + $l + $r) * $scale;
+    my int $full = ($h + 2 * $t) * $scale;
+    if ($w * $full > 400000000) { fail("a PNG of " . $w . " x " . $full . " pixels is too big"); }
+    my int $row_len = int(($w + 7) / 8) + 1;
+    my hash %z = ("acc" => 0, "n" => 0, "out" => [120, 1]);
+    put_bits(\%z, 3, 3);                                     # the only block, fixed codes
+    my int $s1 = 1;                                          # Adler-32
+    my int $s2 = 0;
+    my scalar $m = $self->{"m"};
+    my int $lines = $qr ? $self->{"rows"} + 2 * $t : 1;
+    for (my int $y = 0; $y < $lines; $y++) {
+        my array @row = (0);
+        my int $b = 0;
+        my int $bits = 0;
+        my int $yy = $y - $t;
+        for (my int $x = 0 - $l; $x < $cols + $r; $x++) {
+            my int $d = ($x >= 0 && $x < $cols && $yy >= 0 && $yy < $self->{"rows"}) ? $m->[$yy * $cols + $x] : 0;
+            for (my int $k = 0; $k < $scale; $k++) {
+                $b = ($b << 1) | $d;
+                $bits++;
+                if ($bits == 8) { push(@row, $b); $b = 0; $bits = 0; }
+            }
+        }
+        if ($bits > 0) { push(@row, $b << (8 - $bits)); }
+        # runs of the same byte, then the row again as often as needed
+        my int $i = 0;
+        while ($i < $row_len) {
+            my int $c = $row[$i];
+            literal(\%z, $c);
+            my int $j = $i + 1;
+            while ($j < $row_len && $row[$j] == $c) { $j++; }
+            if ($j - $i - 1 >= 3) { repeat_bytes(\%z, $j - $i - 1, 1); $i = $j; }
+            else { $i++; }
+        }
+        my int $times = $qr ? $scale : $full;
+        if ($times > 1) {
+            my int $again = ($times - 1) * $row_len;
+            if ($row_len > 32768 || $again < 3) {
+                for (my int $k = 1; $k < $times; $k++) { foreach my int $c (@row) { literal(\%z, $c); } }
+            } else { repeat_bytes(\%z, $again, $row_len); }
+        }
+        for (my int $k = 0; $k < $times; $k++) {
+            foreach my int $c (@row) { $s1 += $c; if ($s1 >= 65521) { $s1 -= 65521; } $s2 += $s1; if ($s2 >= 65521) { $s2 -= 65521; } }
+        }
+    }
+    literal(\%z, 256);
+    if ($z{"n"} > 0) { put_bits(\%z, 0, 8 - $z{"n"}); }
+    my str $data = core::pack("C*", @{$z{"out"}}) . core::pack("N", ($s2 << 16) | $s1);
+    my str $light = $bg eq "none" ? "ffffff" : substr($bg, 1, 6);
+    return core::pack("CCCCCCCC", 137, 80, 78, 71, 13, 10, 26, 10)
+        . png_chunk("IHDR", core::pack("NNCCCCC", $w, $full, 1, 3, 0, 0, 0))
+        . png_chunk("PLTE", core::pack("H12", $light . substr($fg, 1, 6)))
+        . ($bg eq "none" ? png_chunk("tRNS", core::pack("C", 0)) : "")
+        . png_chunk("IDAT", $data) . png_chunk("IEND", "");
+}

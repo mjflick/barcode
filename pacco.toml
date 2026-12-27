@@ -1,0 +1,9 @@
+[package]
+name = "barcode"
+version = "1.0.0"
+description = "QR codes and Code 128, GS1-128, Code 39, EAN-13 and UPC-A barcodes as SVG, PNG, text and in PDF files"
+license = "GPL-2.0"
+keywords = ["barcode", "qrcode", "qr", "code128", "gs1", "ean13", "upc", "code39", "svg", "png"]
+owners = ["mjflick"]
+
+[dependencies]

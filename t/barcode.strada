@@ -1,0 +1,114 @@
+/*
+ This file is part of barcode, a package for the Strada Language.
+ Copyright (c) 2026 Michael J. Flickinger
+
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, version 2.
+
+ This program is distributed in the hope that it will be useful, but
+ WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with this program. If not, see <http://www.gnu.org/licenses/>.
+*/
+
+# The expected modules come from other programs: the Python packages qrcode
+# (t/data/qr.txt) and python-barcode.
+use Barcode;
+use Digest::SHA;
+use PDF;
+use Test;
+
+func modules(scalar $b) str {
+    my str $s = "";
+    for (my int $y = 0; $y < $b->rows(); $y++) {
+        for (my int $x = 0; $x < $b->columns(); $x++) { $s .= $b->module($x, $y); }
+    }
+    return $s;
+}
+
+func qr_codes() void {
+    my int $good = 0;
+    foreach my str $line (split("\n", core::slurp("t/data/qr.txt"))) {
+        if ($line eq "" || $line =~ /^#/) { next; }
+        my ($level, $version, $mask, $hex, $sum) = split(" ", $line);
+        my $q = Barcode::qrcode(core::pack("H*", $hex), level => $level, version => $version, mask => $mask);
+        if ($q->version() == $version && $q->mask() == $mask && Digest::SHA::sha256_hex(modules($q)) eq $sum) { $good++; }
+        else { Test::diag("wrong: " . $line); }
+    }
+    Test::is($good, 40, "all 40 versions, as qrcode makes them");
+    my $q = Barcode::qrcode("HELLO WORLD");
+    Test::is(join(" ", $q->kind(), $q->version(), $q->level(), $q->columns(), $q->rows()), "qr 1 M 21 21");
+    Test::is(Barcode::qrcode("1" x 7089, level => "L")->version(), 40, "7089 digits");
+    Test::is(Barcode::qrcode("a" x 2953, level => "l")->version(), 40, "2953 bytes");
+    Test::is(Barcode::qrcode("A" x 4296, level => "L")->version(), 40, "4296 characters");
+    Test::is(Barcode::qrcode("1" x 41, level => "L")->version(), 1, "41 digits fit version 1");
+    Test::is(Barcode::qrcode("1" x 42, level => "L")->version(), 2, "42 do not");
+    Test::is(Barcode::qrcode("abc" . "1" x 30, level => "L")->version(), 1, "parts are mixed");
+    Test::throws(func () { Barcode::qrcode("a" x 2954, level => "L"); }, "too long for a QR code of level L");
+    Test::throws(func () { Barcode::qrcode("1" x 100000); }, "too long");
+    Test::throws(func () { Barcode::qrcode(""); }, "nothing to encode");
+    Test::throws(func () { Barcode::qrcode(undef); }, "needs a text");
+    Test::throws(func () { Barcode::qrcode("a", level => "X"); }, "L, M, Q or H");
+    Test::throws(func () { Barcode::qrcode("a", version => 41); }, "from 1 to 40");
+    Test::throws(func () { Barcode::qrcode("a", mask => 8); }, "from 0 to 7");
+    Test::throws(func () { Barcode::qrcode("a", size => 3); }, "no option 'size'");
+}
+
+func lines() void {
+    Test::is(modules(Barcode::ean13("400638133393")), "10100011010100111010111101111010001001011001101010100001010000101000010111010010000101100110101", "EAN-13");
+    Test::is(Barcode::ean13("4006381333931")->data(), "4006381333931");
+    Test::is(modules(Barcode::upca("03600029145")), "10100011010111101010111100011010001101000110101010110110011101001100110101110010011101101100101", "UPC-A");
+    Test::is(modules(Barcode::code39("AB-12 \$", check => 1)), "100010111011101011101010001011101011101000101110100010101110111011101000101011101011100010101110100011101011101010001000100010101110100010111010100010111011101", "Code 39 with its check character");
+    Test::is(modules(Barcode::code128("(01)04012345678901(17)261231(10)AB12", gs1 => 1)),
+        "1101001110011110101110110011011001001000110011001101100111011011101011101100010000101100110110111101100110110010011100110111001001101011001110011011000110110010001001011110111010100011000100010110001001110011011001110010100111001101100011101011", "GS1-128");
+    Test::is(Barcode::code128("1234567890")->columns(), 11 * 7 + 13, "digits in pairs");
+    Test::is(Barcode::code128("\x01a\x02")->columns(), 11 * 6 + 13, "sets A and B mixed: start, 3 characters, a shift, check digit");
+    Test::throws(func () { Barcode::code128("\x{e9}"); }, "only ASCII");
+    Test::throws(func () { Barcode::code128("(01)04012345678902", gs1 => 1); }, "should be 1");
+    Test::throws(func () { Barcode::code128("0104012345678901", gs1 => 1); }, "write GS1 data as");
+    Test::throws(func () { Barcode::code128("(17)2612", gs1 => 1); }, "needs 6 digits");
+    Test::throws(func () { Barcode::code39("abc"); }, "only digits, capital");
+    Test::throws(func () { Barcode::ean13("4006381333930"); }, "should be 1");
+    Test::throws(func () { Barcode::ean13("40063813339"); }, "needs 12 or 13 digits");
+    Test::throws(func () { Barcode::upca("0360002914x"); }, "needs 11 or 12 digits");
+}
+
+func drawing() void {
+    my $q = Barcode::qrcode("A");
+    # Pillow read this file as the right modules
+    Test::is(Digest::SHA::sha256_hex($q->png(scale => 5, margin => 0, color => "#0a0", background => "none")), "5420524c475c162892be1335e6caec52ca22a2f10f72a5c276d950c9c355be1a", "PNG");
+    my array @wide = core::unpack("N", core::byte_substr($q->png(), 16, 4));
+    Test::is($wide[0], 29 * 4, "PNG with margin");
+    my $svg = $q->svg(title => "<a & \"b\">");
+    Test::ok($svg =~ /viewBox="0 0 29 29"/ && $svg =~ /<title>&lt;a &amp; &quot;b&quot;&gt;<\/title>/, "SVG");
+    Test::ok(Barcode::code128("a<b")->svg() =~ />a&lt;b<\/text>/, "SVG label");
+    Test::ok(index(Barcode::code128("ab")->svg(label => 0), "<text") < 0, "no label");
+    my array @t = split("\n", $q->text(margin => 0));
+    Test::is(scalar(@t) . " " . length($t[0]), "11 21", "text");
+    Test::is(substr($t[0], 0, 7), "\x{2588}\x{2580}\x{2580}\x{2580}\x{2580}\x{2580}\x{2588}", "a finder pattern");
+    Test::is(substr($q->text(margin => 0, invert => 1), 0, 7), " \x{2584}\x{2584}\x{2584}\x{2584}\x{2584} ", "inverted");
+    Test::is(Barcode::ean13("400638133393")->text(height => 1, margin => 0), join("", map { $_ == 1 ? "\x{2588}" : " "; } split("", modules(Barcode::ean13("400638133393")))) . "\n", "linear text");
+    Test::throws(func () { $q->png(scale => 0); }, "from 1 to 1000");
+    Test::throws(func () { $q->png(scale => 1.5); }, "whole number");
+    Test::throws(func () { Barcode::qrcode("a" x 2000)->png(scale => 200); }, "too big");
+    Test::throws(func () { $q->svg(color => "red\"/>"); }, "must be a colour");
+    Test::throws(func () { $q->svg(scale => "x"); }, "above 0");
+    Test::throws(func () { $q->svg(height => 5); }, "no option 'height'");
+    Test::throws(func () { $q->module(21, 0); }, "from 0 to 20");
+    Test::throws(func () { $q->pdf("x", 1, 2); }, "needs a page");
+    my $pdf = PDF->new({ compress => 0 });
+    my $page = $pdf->page();
+    Barcode::code39("ABC")->pdf($page, 50, 50, width => 200);
+    $q->pdf($page, 50, 150);
+    my str $s = $pdf->to_string();
+    Test::ok($s =~ /\(ABC\)|<414243>/ && $s =~ / re /, "PDF");
+}
+
+func main() int {
+    qr_codes(); lines(); drawing();
+    return Test::done_testing();
+}
